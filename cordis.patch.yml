@@ -1,0 +1,21 @@
+# Inserts the model-catalog autosync plugin into the profile it is installed in.
+#
+# The first pass runs `startupDelayMs` after mount; `intervalMs` repeats it.
+# `dryRun: true` computes and reports without writing, so the first boot shows
+# what it would append before anything touches your configuration.
+- insert:
+    - id: model-catalog-autosync
+      name: '@local/dsh-model-catalog-autosync'
+      config:
+        enabled: true
+        dryRun: false
+        startupDelayMs: 15000
+        intervalMs: 21600000
+        timeoutMs: 30000
+        mode: append
+        seedFromListing: false
+        maxModels: 2000
+        include: []
+        exclude: []
+        toolEnabled: true
+        logEveryPass: false

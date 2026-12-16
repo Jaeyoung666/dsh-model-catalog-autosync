@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Model catalog autosync">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6d8bff"/>
+      <stop offset="1" stop-color="#3b54d6"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#g)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 22h13"/>
+    <path d="M20 32h13"/>
+    <path d="M20 42h9"/>
+    <path d="M40 17a15 15 0 0 1 5 26"/>
+    <path d="M45 37l3.5 6.5-7 .6"/>
+  </g>
+  <circle cx="46.5" cy="20.5" r="2.6" fill="#9ff2d0"/>
+</svg>

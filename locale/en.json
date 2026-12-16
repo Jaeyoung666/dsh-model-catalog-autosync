@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model catalog autosync",
+    "description": "Checks model catalogs on a schedule, shows new models and metadata changes, and applies them only after your confirmation with a backup.",
+    "detail": "README.md"
+  }
+}

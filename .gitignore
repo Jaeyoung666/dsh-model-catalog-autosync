@@ -1,0 +1,7 @@
+node_modules/
+.backup/
+reports/
+_check.mjs
+*.log
+.DS_Store
+Thumbs.db
