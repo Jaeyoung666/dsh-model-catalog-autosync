@@ -22,27 +22,26 @@
  *   metadata.
  * - id/api/baseUrl/compat are never changed for an existing entry.
  *
- * This edits an installed DSH file. A DSH upgrade replaces it: re-run this
- * script after upgrading. `--dry-run` prints the plan without writing anything.
- * Set DSH_CATALOG_PATH to repair a copy, or DSH_MODELS_DEV_JSON to use a saved
- * Models.dev `opencode-go` provider object in offline tests.
+ * This writes a full effective-chat overlay under DSH_HOME, leaving installed
+ * DSH files untouched and preserving changes made by older plugin versions.
+ * `--dry-run` prints the plan without writing anything. Set DSH_CATALOG_PATH
+ * to repair an explicit copy, DSH_INSTALL_DIR for standalone execution, or
+ * DSH_MODELS_DEV_JSON to use a saved Models.dev provider object offline.
  *
  * Usage:
  *   ELECTRON_RUN_AS_NODE=1 "<DSH exe>" scripts/seed-opencode-go-catalog.mjs [--dry-run]
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import {
   buildModelFromRemote,
   reconcileExistingModel,
   thinkingLevelMapFromRemote,
 } from './opencode-go-metadata.mjs'
+import { CatalogStore, catalogReportPath } from '../catalog-store.js'
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
-const PLUGIN_DIR = path.resolve(SCRIPT_DIR, '..')
-const CATALOG = process.env.DSH_CATALOG_PATH
-  ?? 'D:/deepseekharness/resources/app/dsh/node_modules/@earendil-works/pi-ai/dist/providers/data/opencode-go.json'
+const store = new CatalogStore(undefined, 'opencode-go')
+const CATALOG = store.sourceFile
 const MODELS_DEV_URL = 'https://models.dev/api.json?type=all'
 const dryRun = process.argv.includes('--dry-run')
 
@@ -115,8 +114,7 @@ function printableChange(change) {
 
 const { source, provider: remoteProvider } = await loadRemoteProvider()
 const remoteModels = remoteProvider.models
-const raw = fs.readFileSync(CATALOG, 'utf8')
-const catalog = JSON.parse(raw)
+const { catalog } = store.read()
 const locations = new Map()
 for (const [api, group] of Object.entries(catalog)) {
   for (const [key, entry] of Object.entries(group)) {
@@ -200,24 +198,19 @@ if (report.updates.length === 0 && report.additions.length === 0) {
 }
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-const backup = `${CATALOG}.bak-${stamp}`
-fs.copyFileSync(CATALOG, backup)
-fs.writeFileSync(CATALOG, `${JSON.stringify(catalog)}\n`, 'utf8')
-
-/* Read-back validation catches truncated or otherwise invalid writes. */
-const written = JSON.parse(fs.readFileSync(CATALOG, 'utf8'))
-if (JSON.stringify(written) !== JSON.stringify(catalog)) {
-  throw new Error(`read-back mismatch after writing ${CATALOG}; backup is ${backup}`)
-}
+const backup = `${store.targetFile}.bak-${stamp}`
+const stored = store.write(catalog, backup)
 
 report.backup = backup
-report.resultingChatModels = Object.values(written)
+report.targetFile = stored.targetFile
+report.overlay = stored.overlay
+report.resultingChatModels = Object.values(catalog)
   .reduce((count, group) => count + Object.keys(group).filter((key) => key.startsWith('chat:')).length, 0)
-const reportDir = path.join(PLUGIN_DIR, 'reports')
-fs.mkdirSync(reportDir, { recursive: true })
-const reportFile = path.join(reportDir, 'opencode-go-metadata-repair-latest.json')
+const reportFile = catalogReportPath(undefined, 'opencode-go')
+fs.mkdirSync(path.dirname(reportFile), { recursive: true })
 fs.writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
 
+console.log(`target: ${stored.targetFile}`)
 console.log(`backup: ${backup}`)
 console.log(`report: ${reportFile}`)
 console.log(`read-back: ok (${report.resultingChatModels} chat entries)`)

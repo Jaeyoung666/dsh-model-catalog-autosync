@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       view: '查看变更', hide: '收起变更', apply: '应用更新', applying: '应用中…', dismiss: '暂不更新',
       additions: '新增模型', updates: '元数据变更',
       unverified: '以下模型缺少可靠档位数据，将不提供档位控制：',
-      applied: '更新已写入。请完全退出并重新打开 DSH 后生效。', error: '更新检查失败', retry: '重试',
+      applied: '更新已写入用户目录并重新加载模型目录。', appliedRestart: '更新已写入用户目录。请完全退出并重新打开 DSH 后生效。', error: '更新检查失败', retry: '重试',
       none: '当前没有待应用的更新', source: '数据来源：各供应商实时模型列表 + Models.dev 元数据',
     }
     const en = {
@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
       view: 'View changes', hide: 'Hide changes', apply: 'Apply update', applying: 'Applying…', dismiss: 'Not now',
       additions: 'New models', updates: 'Metadata changes',
       unverified: 'These models have no reliable effort metadata and will have no effort control:',
-      applied: 'Update written. Fully quit and reopen DSH to activate it.', error: 'Update check failed', retry: 'Retry',
+      applied: 'Update saved in your user directory and the model catalog was reloaded.', appliedRestart: 'Update saved in your user directory. Fully quit and reopen DSH to activate it.', error: 'Update check failed', retry: 'Retry',
       none: 'No pending updates', source: 'Source: live model lists + Models.dev metadata',
     }
     const css = `
@@ -107,7 +107,7 @@ window.__ModuleLoader__.load({
           const data = await requestJson(`/model-catalog-autosync/${kind}`, { method: 'POST', cache: 'no-store' })
           if (!alive.current) return
           setState(data)
-          if (kind === 'apply' && data.applied) setNotice(t('applied'))
+          if (kind === 'apply' && data.applied) setNotice(t(data.restartRequired ? 'appliedRestart' : 'applied'))
           if (kind === 'dismiss') { setExpanded(false); setOpen(false) }
         } catch (error) {
           if (alive.current) setState({ error: error instanceof Error ? error.message : String(error) })

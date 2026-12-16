@@ -124,6 +124,7 @@ test('aggregate manager previews and applies each provider only after confirmati
     assert.equal(fs.readFileSync(files.openai, 'utf8'), JSON.stringify(openaiLocal))
     const applied = await manager.apply()
     assert.equal(applied.applied, true)
+    assert.equal(applied.restartRequired, true)
     assert.deepEqual(applied.appliedProviders.sort(), ['kimi-coding', 'openai'])
     assert.equal(applied.pending, undefined)
     for (const provider of ['kimi-coding', 'openai']) {

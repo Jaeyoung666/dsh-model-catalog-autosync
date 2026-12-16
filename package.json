@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-model-catalog-autosync",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "license": "MIT",
   "type": "module",
   "description": "Reviews and applies confirmed catalog updates for OpenCode Go, Kimi Coding, and OpenAI.",
@@ -9,7 +9,7 @@
     "url": "https://github.com/Jaeyoung666/dsh-model-catalog-autosync.git"
   },
   "scripts": {
-    "test": "node --test scripts/test-update-manager.mjs scripts/test-multiprovider-plans.mjs scripts/test-opencode-go-metadata.mjs"
+    "test": "node --test scripts/test-update-manager.mjs scripts/test-multiprovider-plans.mjs scripts/test-opencode-go-metadata.mjs scripts/test-portable-catalog.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -19,7 +19,10 @@
   },
   "files": [
     "index.js",
+    "overlay-loader.js",
     "update-manager.js",
+    "runtime-catalog.js",
+    "catalog-store.js",
     "update-ui.js",
     "client.js",
     "cordis.patch.yml",

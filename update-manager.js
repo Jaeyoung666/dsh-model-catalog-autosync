@@ -1,16 +1,16 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import {
   buildModelFromRemote,
   reconcileExistingModel,
   thinkingLevelMapFromRemote,
 } from './scripts/opencode-go-metadata.mjs'
+import { CatalogStore, catalogReportPath } from './catalog-store.js'
+import { homeDirOf, catalogActivationError } from './runtime-catalog.js'
+import { activateCatalogOverlays } from './overlay-loader.js'
 
 const MODELS_DEV_URL = 'https://models.dev/api.json?type=all'
-const DEFAULT_DATA_ROOT = 'D:/deepseekharness/resources/app/dsh/node_modules/@earendil-works/pi-ai/dist/providers/data'
 const NON_CHAT_PATTERN = /(^|[-_/])(embedding|embeddings|embed|rerank|moderation|whisper|tts|dall-e|gpt-image|chatgpt-image|imagen|veo|sora|decision|classifier)([-_/]|$)/i
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const ORIGINAL_SEEDED_IDS = new Set([
@@ -52,29 +52,9 @@ function titleCase(id) {
   return id.split('-').map((part) => /^[a-z]/.test(part) ? part[0].toUpperCase() + part.slice(1) : part).join(' ')
 }
 
-function catalogPath(provider = 'opencode-go') {
-  if (provider === 'opencode-go' && process.env.DSH_CATALOG_PATH) return process.env.DSH_CATALOG_PATH
-  const override = process.env[`DSH_CATALOG_PATH_${provider.replaceAll('-', '_').toUpperCase()}`]
-  if (override) return override
-  const install = process.env.DSH_INSTALL_DIR
-  const root = install === undefined
-    ? DEFAULT_DATA_ROOT
-    : path.resolve(install, '..', '..', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data')
-  return path.join(root, `${provider}.json`)
-}
-
-function statePath(provider = 'opencode-go') {
-  const home = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
+function statePath(ctx, provider, home) {
   const suffix = provider === 'opencode-go' ? '' : `-${provider}`
-  return path.join(home, 'model-catalog-autosync', `update-state${suffix}.json`)
-}
-
-function reportPath(provider = 'opencode-go') {
-  const specific = process.env[`DSH_METADATA_REPORT_PATH_${provider.replaceAll('-', '_').toUpperCase()}`]
-  if (specific) return specific
-  if (provider === 'opencode-go' && process.env.DSH_METADATA_REPORT_PATH) return process.env.DSH_METADATA_REPORT_PATH
-  const filename = provider === 'opencode-go' ? 'opencode-go-metadata-repair-latest.json' : `${provider}-catalog-update-latest.json`
-  return path.join(path.dirname(fileURLToPath(import.meta.url)), 'reports', filename)
+  return path.join(home ?? homeDirOf(ctx), 'model-catalog-autosync', `update-state${suffix}.json`)
 }
 
 function readJson(file, fallback) {
@@ -100,7 +80,7 @@ function locationsOf(catalog) {
 }
 
 /** Build the exact same preview used by the UI and by the apply operation. */
-export function createOpenCodeGoPlan({ provider = 'opencode-go', catalog, remoteModels, liveIds, source = MODELS_DEV_URL }) {
+export function createOpenCodeGoPlan({ provider = 'opencode-go', catalog, remoteModels, liveIds, source = MODELS_DEV_URL, catalogFile }) {
   const providerConfig = PROVIDERS[provider]
   if (providerConfig === undefined) throw new Error(`unsupported catalog provider: ${provider}`)
   const next = structuredClone(catalog)
@@ -109,7 +89,7 @@ export function createOpenCodeGoPlan({ provider = 'opencode-go', catalog, remote
     provider,
     detectedAt: new Date().toISOString(),
     source,
-    catalogPath: catalogPath(provider),
+    catalogPath: catalogFile,
     liveCount: Array.isArray(liveIds) ? liveIds.length : Object.keys(remoteModels).length,
     existingChatModels: locations.size,
     updates: [],
@@ -215,11 +195,12 @@ function publicPending(report) {
 
 /** Host-owned state machine: check -> pending -> user apply/dismiss. */
 export class OpenCodeGoUpdateManager {
-  constructor(ctx, provider = 'opencode-go') {
+  constructor(ctx, provider = 'opencode-go', options = {}) {
     if (PROVIDERS[provider] === undefined) throw new Error(`unsupported catalog provider: ${provider}`)
     this.ctx = ctx
     this.provider = provider
-    this.stateFile = statePath(provider)
+    this.store = new CatalogStore(ctx, provider, options)
+    this.stateFile = statePath(ctx, provider, this.store.home)
     const saved = readJson(this.stateFile, {})
     this.dismissedFingerprint = typeof saved.dismissedFingerprint === 'string' ? saved.dismissedFingerprint : undefined
     this.lastApplied = saved.lastApplied
@@ -249,7 +230,7 @@ export class OpenCodeGoUpdateManager {
       checking: this.checking,
       lastChecked: this.lastChecked,
       lastApplied: this.lastApplied,
-      error: this.lastError,
+      error: this.lastError ?? catalogActivationError(this.provider),
       pending: this.pending === undefined ? undefined : publicPending(this.pending),
       dismissedFingerprint: this.dismissedFingerprint,
       restartRequired: this.restartRequired,
@@ -263,9 +244,10 @@ export class OpenCodeGoUpdateManager {
     this.inflight = (async () => {
       try {
         const remoteModels = await fetchRemoteModels(this.provider)
-        const file = catalogPath(this.provider)
-        const current = JSON.parse(fs.readFileSync(file, 'utf8'))
-        const plan = createOpenCodeGoPlan({ provider: this.provider, catalog: current, remoteModels, liveIds })
+        const { catalog: current } = this.store.read()
+        const plan = createOpenCodeGoPlan({
+          provider: this.provider, catalog: current, remoteModels, liveIds, catalogFile: this.store.targetFile,
+        })
         this.lastChecked = new Date().toISOString()
         if (plan.report.updates.length === 0 && plan.report.additions.length === 0) {
           this.pending = undefined
@@ -301,19 +283,30 @@ export class OpenCodeGoUpdateManager {
     }
     const plan = this.plan
     assertLoadable(plan.catalog)
-    const file = catalogPath(this.provider)
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const backup = `${file}.bak-${stamp}`
-    fs.copyFileSync(file, backup)
-    fs.writeFileSync(file, `${JSON.stringify(plan.catalog)}\n`, 'utf8')
-    const written = JSON.parse(fs.readFileSync(file, 'utf8'))
-    assertLoadable(written)
-    if (JSON.stringify(written) !== JSON.stringify(plan.catalog)) throw new Error('catalog read-back mismatch')
+    const backup = `${this.store.targetFile}.bak-${stamp}`
+    const stored = this.store.write(plan.catalog, backup)
+    assertLoadable(plan.catalog)
+
+    this.restartRequired = true
+    let activationError
+    if (!this.store.explicit) {
+      try {
+        await activateCatalogOverlays(this.ctx)
+        this.restartRequired = false
+      } catch (error) {
+        activationError = error instanceof Error ? error.message : String(error)
+      }
+    }
 
     const appliedAt = new Date().toISOString()
-    const reportFile = reportPath(this.provider)
+    const reportFile = catalogReportPath(this.ctx, this.provider, this.store.env)
     fs.mkdirSync(path.dirname(reportFile), { recursive: true })
-    fs.writeFileSync(reportFile, `${JSON.stringify({ ...plan.report, appliedAt, appliedBy: 'plugin-user', backup }, null, 2)}\n`, 'utf8')
+    fs.writeFileSync(reportFile, `${JSON.stringify({
+      ...plan.report, appliedAt, appliedBy: 'plugin-user', backup,
+      targetFile: stored.targetFile, overlay: stored.overlay,
+      restartRequired: this.restartRequired, activationError,
+    }, null, 2)}\n`, 'utf8')
     this.lastApplied = {
       provider: this.provider,
       at: appliedAt,
@@ -322,20 +315,24 @@ export class OpenCodeGoUpdateManager {
       additions: plan.report.additions.length,
       backup,
       reportFile,
+      targetFile: stored.targetFile,
+      overlay: stored.overlay,
+      activationError,
     }
     this.pending = undefined
     this.plan = undefined
     this.dismissedFingerprint = undefined
-    this.restartRequired = true
     this.saveState()
-    return { ...this.status(), applied: true, restartRequired: true }
+    return { ...this.status(), applied: true, restartRequired: this.restartRequired, activationError }
   }
 }
 
 /** Aggregate independent provider previews into one user-facing update flow. */
 export class CatalogUpdateManager {
-  constructor(ctx) {
-    this.managers = new Map(SUPPORTED_UPDATE_PROVIDERS.map((provider) => [provider, new OpenCodeGoUpdateManager(ctx, provider)]))
+  constructor(ctx, options = {}) {
+    this.managers = new Map(SUPPORTED_UPDATE_PROVIDERS.map((provider) => [
+      provider, new OpenCodeGoUpdateManager(ctx, provider, options),
+    ]))
   }
 
   handles(provider) {
@@ -406,7 +403,7 @@ export class CatalogUpdateManager {
       applied: appliedProviders.length > 0 && failures.length === 0,
       appliedProviders,
       failures,
-      restartRequired: appliedProviders.length > 0 || this.status().restartRequired,
+      restartRequired: this.status().restartRequired,
     }
   }
 }

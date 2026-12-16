@@ -42,6 +42,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { CatalogUpdateManager, SUPPORTED_UPDATE_PROVIDERS } from './update-manager.js'
 import { mountUpdateUi } from './update-ui.js'
+import { piAiDistOf } from './runtime-catalog.js'
+import { activateCatalogOverlays } from './overlay-loader.js'
 
 /** The plugin's Cordis name. */
 export const name = 'model-catalog-autosync'
@@ -234,12 +236,12 @@ function resolveApi(provider, profile, baseURL, config) {
  */
 const catalogEndpointCache = new Map()
 
-function catalogEndpoint(provider) {
+function catalogEndpoint(ctx, provider) {
   if (catalogEndpointCache.has(provider)) return catalogEndpointCache.get(provider)
   let found
-  const install = str(process.env.DSH_INSTALL_DIR)
-  if (install !== undefined) {
-    const root = path.resolve(install, '..', '..', '@earendil-works', 'pi-ai', 'dist', 'providers')
+  let root
+  try { root = path.join(piAiDistOf(ctx), 'providers') } catch { /* optional catalog endpoint fallback */ }
+  if (root !== undefined) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(root, 'data', `${provider}.json`), 'utf8'))
       for (const protocol of Object.values(data)) {
@@ -277,7 +279,7 @@ function catalogEndpoint(provider) {
  * ships whether or not the user configured it — so the route's profile is read
  * out of the live settings value and unconfigured entries are dropped.
  */
-function planRoutes({ entries, descriptors, config }) {
+function planRoutes({ ctx, entries, descriptors, config }) {
   const byNs = new Map(descriptors.map((descriptor) => [descriptor.ns, descriptor]))
   const include = new Set(config.include)
   const exclude = new Set(config.exclude)
@@ -304,7 +306,7 @@ function planRoutes({ entries, descriptors, config }) {
       str(profile.baseURL) ??
       str(config.baseUrlOverrides[provider]) ??
       str(entry.defaultBaseURL) ??
-      catalogEndpoint(provider) ??
+      catalogEndpoint(ctx, provider) ??
       FALLBACK_BASE_URL[provider]
     if (baseURL === undefined) {
       skipped.push({ provider, reason: 'NO_ENDPOINT', detail: 'no baseURL on the route and none known for the provider' })
@@ -766,7 +768,7 @@ async function runPass(ctx, config, trigger, only, updateManager) {
   }
 
   const scoped = only === undefined ? config : { ...config, include: only, exclude: [] }
-  const { routes, skipped } = planRoutes({ entries, descriptors, config: scoped })
+  const { routes, skipped } = planRoutes({ ctx, entries, descriptors, config: scoped })
   for (const entry of skipped) {
     report.routes.push({ provider: entry.provider, status: 'skipped', reason: entry.reason, detail: entry.detail, added: [], kept: 0 })
     report.skipped += 1
@@ -1055,6 +1057,14 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  const activation = setTimeout(() => {
+    void runOutsideTransaction(ctx, async () => {
+      try { await activateCatalogOverlays(ctx) } catch (error) {
+        logger.warn(`[autosync] saved catalog activation failed; restart DSH to retry: ${String(error)}`)
+      }
+    })
+  }, 0)
+  timers.add(activation)
   const first = setTimeout(() => {
     void runOutsideTransaction(ctx, () => run('startup'))
   }, config.startupDelayMs)
